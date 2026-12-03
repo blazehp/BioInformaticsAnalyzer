@@ -1,7 +1,10 @@
 use color_eyre::eyre::{WrapErr, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, MouseEvent, MouseEventKind};
 
-use crate::app::{App, AppStates, screen::UITab};
+use crate::app::{
+    App, AppStates,
+    screen::{UITab, get_system_files},
+};
 
 /// updates the application's state based on user input
 pub fn handle_events(app: &mut App, app_states: &mut AppStates) -> color_eyre::Result<()> {
@@ -36,6 +39,7 @@ fn handle_mouse_event(
         MouseEventKind::Down(btn) => {
             // println!("Mouse Clicked: {mouse_event:?}");
 
+            // Tab mouse events
             if btn.is_left() && mouse_event.row == 1 {
                 if let Some(tab) = app.get_selected_tab(mouse_event.column) {
                     match tab {
@@ -48,6 +52,20 @@ fn handle_mouse_event(
                             app.current_tab = super::screen::UITab::DataViewer;
                         }
                     }
+                }
+            }
+
+            // File view mouse events
+            if btn.is_left() {
+                if let Some(list_item) =
+                    app.get_selected_list_item(mouse_event.row, mouse_event.column)
+                {
+                    let item_index = get_system_files().get(&list_item).copied();
+                    if app_states.system_files_state.selected() == item_index {
+                        app_states.system_files_state.select(None);
+                        return Ok(());
+                    }
+                    app_states.system_files_state.select(item_index);
                 }
             }
         }

@@ -98,6 +98,7 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
         .direction(ListDirection::TopToBottom);
     frame.render_widget(jobs_block, main_area_layout[1]);
 
+    // Handle what each view shows
     match app.current_tab {
         UITab::System => {
             // `System` tab: Layout for viewing files and has command bar
@@ -106,8 +107,23 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
                 .constraints(vec![Constraint::Percentage(100), Constraint::Length(10)])
                 .split(main_area_layout[0]);
 
+            let files = get_system_files();
+            let file_names: Vec<String> = files.keys().map(|sf| &sf.name).cloned().collect();
+            app_states.system_files = files;
+            let system_files_list = List::new(file_names)
+                .block(Block::bordered().title("Files"))
+                .style(Style::new().white())
+                .highlight_style(Style::new().italic())
+                .highlight_symbol(">>")
+                .repeat_highlight_symbol(true)
+                .direction(ListDirection::TopToBottom);
+            app.metadata.system_file_view_position = (
+                Coord(content_layout[0].x, content_layout[0].width),
+                Coord(content_layout[0].y, content_layout[0].height),
+            );
+
             frame.render_stateful_widget(
-                get_system_files(),
+                system_files_list,
                 content_layout[0],
                 &mut app_states.system_files_state,
             );
@@ -119,32 +135,54 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SystemFile {
+    name: String,
+    path: String,
+    is_dir: bool,
+}
+
 /// List the `cwd`'s files and return a `List` widget to render
-fn get_system_files<'a>() -> List<'a> {
+pub fn get_system_files() -> BTreeMap<SystemFile, usize> {
     let cwd = std::env::current_dir().unwrap();
-    let files: Vec<std::fs::DirEntry> = match std::fs::read_dir(cwd).map_err(|e| e.to_string()) {
-        Ok(entries) => entries
-            .filter_map(|entry| match entry {
-                Ok(res) => Some(res),
-                Err(_) => None,
-            })
-            .collect(),
-        Err(e) => {
-            println!("[render_ui]: {e}");
-            Vec::new()
-        }
-    };
+    let dir_entries: Vec<std::fs::DirEntry> =
+        match std::fs::read_dir(cwd).map_err(|e| e.to_string()) {
+            Ok(entries) => entries
+                .filter_map(|entry| match entry {
+                    Ok(res) => Some(res),
+                    Err(_) => None,
+                })
+                .collect(),
+            Err(e) => {
+                println!("[render_ui]: {e}");
+                Vec::new()
+            }
+        };
 
-    let file_names: Vec<String> = files
-        .iter()
-        .map(|f| f.file_name().into_string().unwrap_or_default())
-        .collect();
+    let mut files: BTreeMap<SystemFile, usize> = BTreeMap::new();
+    for (idx, file) in dir_entries.iter().enumerate() {
+        let path = match file.path().into_string() {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let file_name = match file.file_name().into_string() {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let metadata = match file.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
 
-    List::new(file_names)
-        .block(Block::bordered().title("Files"))
-        .style(Style::new().white())
-        .highlight_style(Style::new().italic())
-        .highlight_symbol(">>")
-        .repeat_highlight_symbol(true)
-        .direction(ListDirection::TopToBottom)
+        files.insert(
+            SystemFile {
+                name: file_name,
+                path,
+                is_dir: metadata.is_dir(),
+            },
+            idx,
+        );
+    }
+
+    files
 }

@@ -21,12 +21,15 @@ impl Coord {
 struct AppStates {
     selected_tab: usize,
     system_files_state: ListState,
+    system_files: BTreeMap<SystemFile, usize>,
 }
 
 #[derive(Debug, Default)]
 struct AppMetadata {
     /// The position of the `Tab Bar` in `(Width, Height)` coordinates
     tab_bar_position: (Coord, Coord),
+    /// The position of the `Files` view in `(Width, Height)` coordinates
+    system_file_view_position: (Coord, Coord),
 }
 
 #[derive(Debug, Default)]
@@ -34,9 +37,13 @@ pub struct App {
     current_tab: UITab,
     metadata: AppMetadata,
     jobs: Vec<String>,
-    counter: u8,
     exit: bool,
 }
+
+// The Widget's inner padding ( Default is 2 )
+const WIDGET_PADDING: u16 = 2;
+// The spacing between tabs ( Default is 4 )
+const TAB_SPACING: u16 = 4;
 
 impl App {
     /// runs the application's main loop until the user quits
@@ -67,23 +74,19 @@ impl App {
         */
 
         let first_col = self.metadata.tab_bar_position.0.0;
-        // The Widget's inner padding ( Default is 2 )
-        let widget_padding = 2;
-        // The spacing between tabs ( Default is 4 )
-        let tab_spacing = 4;
         let mut tabs_locations: BTreeMap<String, RangeInclusive<u16>> = BTreeMap::new();
         let tabs = UITab::tabs();
         for (tab, idx) in &tabs {
             let starting_coord = if *idx == 0 {
-                first_col + widget_padding
+                first_col + WIDGET_PADDING
             } else {
                 let left_tab_end_pos =
                     match tabs.iter().find(|(_, tab_index)| **tab_index == idx - 1) {
                         Some((tb, _)) => tb.len() as u16 + 1,
-                        None => first_col + widget_padding,
+                        None => first_col + WIDGET_PADDING,
                     };
 
-                left_tab_end_pos + tab_spacing
+                left_tab_end_pos + TAB_SPACING
             };
             tabs_locations
                 .entry(tab.clone())
@@ -97,5 +100,29 @@ impl App {
             return Some(UITab::from_string(&tab_name));
         }
         None
+    }
+
+    /// Get the selected file ( list item ) which the mouse clicked on
+    fn get_selected_list_item(&self, row: u16, column: u16) -> Option<SystemFile> {
+        let first_col = self.metadata.system_file_view_position.0.0;
+        let last_col = self.metadata.system_file_view_position.0.1;
+        let first_row = self.metadata.system_file_view_position.1.0;
+
+        let system_files = get_system_files();
+        type Row = u16;
+        type Col = u16;
+        // *Using BTreeMap again to perserve order
+        let mut file_locations: BTreeMap<SystemFile, (Row, Col)> = BTreeMap::new();
+        for (sf, idx) in system_files {
+            let file_row = first_row + idx as u16 + 1;
+            file_locations.insert(sf, (file_row, last_col - first_col));
+        }
+        match file_locations
+            .into_iter()
+            .find(|(_, loc)| loc.0 == row && (first_col..=loc.1).contains(&column))
+        {
+            Some((sf, _)) => Some(sf),
+            None => None,
+        }
     }
 }
