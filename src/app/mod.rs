@@ -9,11 +9,30 @@ use ratatui::{DefaultTerminal, widgets::ListState};
 use screen::*;
 
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
-/// Coordinates are from widget's start position ( `widget.x` / `widget.y` ) & end position ( `widget.width` / `widget.height` )
-struct Coord(u16, u16);
-impl Coord {
+/// Position Coordinates are from widget's start position ( `widget.x` / `widget.y` ) & end position ( `widget.width` / `widget.bottom() - 1` )
+struct PosCoord(u16, u16);
+impl PosCoord {
     pub fn into_vec(self) -> Vec<u16> {
         (self.0..=self.1).collect()
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+/// Coordinates of the Widget
+struct Coord(PosCoord, PosCoord);
+impl Coord {
+    /// Whether given `row` and `col` are within the Widget's area
+    fn is_in_area(&self, row: u16, col: u16) -> bool {
+        let first_col = self.0.0;
+        let last_col = self.0.1;
+        let first_row = self.1.0;
+        let last_row = self.1.1;
+
+        if (first_row..=last_row - 1).contains(&row) && (first_col..=last_col).contains(&col) {
+            return true;
+        }
+
+        false
     }
 }
 
@@ -21,15 +40,21 @@ impl Coord {
 struct AppStates {
     selected_tab: usize,
     system_files_state: ListState,
+    /// Actual files data
     system_files: BTreeMap<SystemFile, usize>,
+    /// Command Bar's content
+    command_bar_stdout: String,
+    is_command_bar_focused: bool,
 }
 
 #[derive(Debug, Default)]
 struct AppMetadata {
     /// The position of the `Tab Bar` in `(Width, Height)` coordinates
-    tab_bar_position: (Coord, Coord),
+    tab_bar_position: Coord,
     /// The position of the `Files` view in `(Width, Height)` coordinates
-    system_file_view_position: (Coord, Coord),
+    system_file_view_position: Coord,
+    /// The position of the `Command / Input` bar in `(Width, Height)` coordinates
+    command_bar_position: Coord,
 }
 
 #[derive(Debug, Default)]
@@ -73,6 +98,10 @@ impl App {
          Data Viewer = Col 11 -> Col 21
         */
 
+        if !self.metadata.tab_bar_position.is_in_area(1, column) {
+            return None;
+        }
+
         let first_col = self.metadata.tab_bar_position.0.0;
         let mut tabs_locations: BTreeMap<String, RangeInclusive<u16>> = BTreeMap::new();
         let tabs = UITab::tabs();
@@ -103,19 +132,29 @@ impl App {
     }
 
     /// Get the selected file ( list item ) which the mouse clicked on
-    fn get_selected_list_item(&self, row: u16, column: u16) -> Option<SystemFile> {
+    fn get_selected_list_item(
+        &self,
+        system_files: &BTreeMap<SystemFile, usize>,
+        row: u16,
+        column: u16,
+    ) -> Option<SystemFile> {
         let first_col = self.metadata.system_file_view_position.0.0;
         let last_col = self.metadata.system_file_view_position.0.1;
         let first_row = self.metadata.system_file_view_position.1.0;
+        let last_row = self.metadata.system_file_view_position.1.1;
 
-        let system_files = get_system_files();
+        if !(first_row..=last_row - 1).contains(&row) || !(first_col..=last_col).contains(&column) {
+            return None;
+        }
+
+        // let system_files = get_system_files();
         type Row = u16;
         type Col = u16;
         // *Using BTreeMap again to perserve order
         let mut file_locations: BTreeMap<SystemFile, (Row, Col)> = BTreeMap::new();
         for (sf, idx) in system_files {
-            let file_row = first_row + idx as u16 + 1;
-            file_locations.insert(sf, (file_row, last_col - first_col));
+            let file_row = first_row + *idx as u16 + 1;
+            file_locations.insert(sf.clone(), (file_row, last_col - first_col));
         }
         match file_locations
             .into_iter()

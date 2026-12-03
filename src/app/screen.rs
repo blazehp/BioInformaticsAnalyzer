@@ -3,11 +3,13 @@ use std::collections::BTreeMap;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Flex, Layout},
-    style::Style,
-    widgets::{Block, List, ListDirection, Tabs},
+    style::{Style, Stylize},
+    symbols,
+    text::{Line, Span},
+    widgets::{Block, List, ListDirection, Paragraph, Tabs, Widget},
 };
 
-use crate::app::{App, AppStates, Coord};
+use crate::app::{App, AppStates, Coord, PosCoord};
 
 #[derive(Debug)]
 pub enum UITab {
@@ -68,9 +70,9 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
         .constraints(vec![Constraint::Length(3), Constraint::Percentage(100)])
         .split(frame.area());
 
-    let tab_bar_position = (
-        Coord(app_layout[0].x, app_layout[0].width),
-        Coord(app_layout[0].y, app_layout[0].height),
+    let tab_bar_position = Coord(
+        PosCoord(app_layout[0].x, app_layout[0].width),
+        PosCoord(app_layout[0].y, app_layout[0].bottom() - 1),
     );
     if tab_bar_position != app.metadata.tab_bar_position {
         app.metadata.tab_bar_position = tab_bar_position;
@@ -104,7 +106,7 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
             // `System` tab: Layout for viewing files and has command bar
             let content_layout = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints(vec![Constraint::Percentage(100), Constraint::Length(10)])
+                .constraints(vec![Constraint::Percentage(100), Constraint::Length(4)])
                 .split(main_area_layout[0]);
 
             let files = get_system_files();
@@ -117,9 +119,9 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
                 .highlight_symbol(">>")
                 .repeat_highlight_symbol(true)
                 .direction(ListDirection::TopToBottom);
-            app.metadata.system_file_view_position = (
-                Coord(content_layout[0].x, content_layout[0].width),
-                Coord(content_layout[0].y, content_layout[0].height),
+            app.metadata.system_file_view_position = Coord(
+                PosCoord(content_layout[0].x, content_layout[0].width),
+                PosCoord(content_layout[0].y, content_layout[0].bottom() - 1),
             );
 
             frame.render_stateful_widget(
@@ -128,8 +130,21 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
                 &mut app_states.system_files_state,
             );
 
-            let command_bar = Block::bordered();
+            let command_bar = Block::bordered().title_top(
+                Line::from(vec![Span::raw("Quit"), Span::raw("<q>").blue()]).right_aligned(),
+            );
+            let command_bar_content_area = command_bar.inner(content_layout[1]);
+            let mut command_bar_content = Line::raw(app_states.command_bar_stdout.clone());
+            if app_states.is_command_bar_focused {
+                command_bar_content
+                    .push_span(Span::raw(symbols::border::QUADRANT_RIGHT_HALF).rapid_blink());
+            }
+            app.metadata.command_bar_position = Coord(
+                PosCoord(content_layout[1].x, content_layout[1].width),
+                PosCoord(content_layout[1].y, content_layout[1].bottom() - 1),
+            );
             frame.render_widget(command_bar, content_layout[1]);
+            frame.render_widget(command_bar_content, command_bar_content_area);
         }
         UITab::DataViewer => {}
     }
@@ -186,3 +201,5 @@ pub fn get_system_files() -> BTreeMap<SystemFile, usize> {
 
     files
 }
+
+fn focus_command_bar(widget: &mut Block) {}

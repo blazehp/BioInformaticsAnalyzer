@@ -39,7 +39,7 @@ fn handle_mouse_event(
         MouseEventKind::Down(btn) => {
             // println!("Mouse Clicked: {mouse_event:?}");
 
-            // Tab mouse events
+            // Tab bar
             if btn.is_left() && mouse_event.row == 1 {
                 if let Some(tab) = app.get_selected_tab(mouse_event.column) {
                     match tab {
@@ -52,21 +52,41 @@ fn handle_mouse_event(
                             app.current_tab = super::screen::UITab::DataViewer;
                         }
                     }
+                    // *Disable command bar input when changing to prevent unwanted input in command bar while in different tab
+                    app_states.is_command_bar_focused = false;
                 }
             }
 
-            // File view mouse events
+            // File view
             if btn.is_left() {
-                if let Some(list_item) =
-                    app.get_selected_list_item(mouse_event.row, mouse_event.column)
-                {
-                    let item_index = get_system_files().get(&list_item).copied();
+                if let Some(list_item) = app.get_selected_list_item(
+                    &app_states.system_files,
+                    mouse_event.row,
+                    mouse_event.column,
+                ) {
+                    let item_index = app_states.system_files.get(&list_item).copied();
                     if app_states.system_files_state.selected() == item_index {
                         app_states.system_files_state.select(None);
                         return Ok(());
                     }
                     app_states.system_files_state.select(item_index);
                 }
+            }
+
+            // Command bar
+            if btn.is_left()
+                && app
+                    .metadata
+                    .command_bar_position
+                    .is_in_area(mouse_event.row, mouse_event.column)
+            {
+                app_states.is_command_bar_focused = true;
+            } else if !app
+                .metadata
+                .command_bar_position
+                .is_in_area(mouse_event.row, mouse_event.column)
+            {
+                app_states.is_command_bar_focused = false;
             }
         }
         _ => {}
