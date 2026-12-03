@@ -28,7 +28,9 @@ impl Coord {
         let first_row = self.1.0;
         let last_row = self.1.1;
 
-        if (first_row..=last_row - 1).contains(&row) && (first_col..=last_col).contains(&col) {
+        if (first_row..=last_row.checked_sub(1).unwrap_or(last_row)).contains(&row)
+            && (first_col..=last_col).contains(&col)
+        {
             return true;
         }
 
@@ -45,6 +47,9 @@ struct AppStates {
     /// Command Bar's content
     command_bar_stdout: String,
     is_command_bar_focused: bool,
+    command_outputs: Vec<CommandOutput>,
+    /// The list state of the Command Outputs
+    outputs_state: ListState,
 }
 
 #[derive(Debug, Default)]
@@ -53,8 +58,9 @@ struct AppMetadata {
     tab_bar_position: Coord,
     /// The position of the `Files` view in `(Width, Height)` coordinates
     system_file_view_position: Coord,
-    /// The position of the `Command / Input` bar in `(Width, Height)` coordinates
     command_bar_position: Coord,
+    /// The position of the Output view of Commands in `(Width, Height)` coordinates
+    outputs_view_position: Coord,
 }
 
 #[derive(Debug, Default)]
@@ -105,15 +111,22 @@ impl App {
         let first_col = self.metadata.tab_bar_position.0.0;
         let mut tabs_locations: BTreeMap<String, RangeInclusive<u16>> = BTreeMap::new();
         let tabs = UITab::tabs();
-        for (tab, idx) in &tabs {
+        for (idx, tab) in &tabs {
             let starting_coord = if *idx == 0 {
                 first_col + WIDGET_PADDING
             } else {
-                let left_tab_end_pos =
-                    match tabs.iter().find(|(_, tab_index)| **tab_index == idx - 1) {
-                        Some((tb, _)) => tb.len() as u16 + 1,
-                        None => first_col + WIDGET_PADDING,
-                    };
+                let mut left_tab_end_pos = 0;
+                if let Some((_, left_tab)) = tabs.iter().find(|(index, _)| **index == idx - 1) {
+                    left_tab_end_pos =
+                        // match tabs.iter().find(|(tab_index, _)| **tab_index == idx - 1) {
+                        //     Some((_, tb)) => tb.len() as u16 + 1,
+                        //     None => first_col + WIDGET_PADDING,
+                        // };
+                        match tabs_locations.iter().find(|(tb, _)| *tb == left_tab) {
+                            Some((_, range)) => range.clone().last().unwrap_or(first_col + WIDGET_PADDING),
+                            None => first_col + WIDGET_PADDING
+                        };
+                }
 
                 left_tab_end_pos + TAB_SPACING
             };

@@ -5,8 +5,8 @@ use ratatui::{
     layout::{Constraint, Direction, Flex, Layout},
     style::{Style, Stylize},
     symbols,
-    text::{Line, Span},
-    widgets::{Block, List, ListDirection, Paragraph, Tabs, Widget},
+    text::{Line, Span, Text},
+    widgets::{Block, List, ListDirection, Tabs},
 };
 
 use crate::app::{App, AppStates, Coord, PosCoord};
@@ -15,6 +15,7 @@ use crate::app::{App, AppStates, Coord, PosCoord};
 pub enum UITab {
     System,
     DataViewer,
+    Outputs,
 }
 
 impl Default for UITab {
@@ -25,7 +26,7 @@ impl Default for UITab {
 
 impl<'a> UITab {
     fn new_ratatui_tabs(selected_tab: usize) -> Tabs<'a> {
-        let tabs: Vec<String> = Self::tabs().keys().rev().cloned().collect();
+        let tabs: Vec<String> = Self::tabs().into_values().collect();
         Tabs::new(tabs)
             .block(Block::bordered().title("Views"))
             .style(Style::default().white())
@@ -34,21 +35,34 @@ impl<'a> UITab {
             .divider(" ")
     }
 
-    /// Returns a sorted map containing the tabs and their order in the Tabs list ( 0-indexed based )
-    pub fn tabs() -> BTreeMap<String, u16> {
-        let list: Vec<String> = vec!["System".into(), "Data Viewer".into()];
-        // list.sort_by(|a, b| a.len().cmp(&b.len()));
-        let mut map: BTreeMap<String, u16> = BTreeMap::new();
+    /// Returns a sorted map containing the tabs and their order in the Tabs list ( 0-indexed based ).
+    ///
+    /// *\*NOTE: Map's key is the Tab's order in 0-index ( e.g. 0, 1, 2 ) and value is the Tab name itself*
+    pub fn tabs() -> BTreeMap<u16, String> {
+        let list: Vec<String> = vec!["System".into(), "Data Viewer".into(), "Outputs".into()];
+        // *Map's key is the Tab's order in 0-index ( e.g. 0, 1, 2 ) and value is the Tab name itself
+        let mut map: BTreeMap<u16, String> = BTreeMap::new();
         for (idx, tab) in list.iter().enumerate() {
-            map.insert(tab.clone(), idx as u16);
+            map.insert(idx as u16, tab.clone());
         }
         map
+    }
+
+    pub fn get_tab_index(&self) -> u16 {
+        match Self::tabs()
+            .into_iter()
+            .find(|(_, tab)| *tab == self.to_string())
+        {
+            Some((idx, _)) => idx,
+            None => 0,
+        }
     }
 
     pub fn to_string(&self) -> String {
         match self {
             &Self::System => "System".into(),
             &Self::DataViewer => "Data Viewer".into(),
+            &Self::Outputs => "Outputs".into(),
         }
     }
 
@@ -56,6 +70,7 @@ impl<'a> UITab {
         match value {
             "System" => Self::System,
             "Data Viewer" => Self::DataViewer,
+            "Outputs" => Self::Outputs,
             _ => Self::System,
         }
     }
@@ -131,7 +146,16 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
             );
 
             let command_bar = Block::bordered().title_top(
-                Line::from(vec![Span::raw("Quit"), Span::raw("<q>").blue()]).right_aligned(),
+                Line::from(vec![
+                    Span::raw("Quit"),
+                    Span::raw(if app_states.is_command_bar_focused {
+                        "CTRL+<q>"
+                    } else {
+                        "<q>"
+                    })
+                    .blue(),
+                ])
+                .right_aligned(),
             );
             let command_bar_content_area = command_bar.inner(content_layout[1]);
             let mut command_bar_content = Line::raw(app_states.command_bar_stdout.clone());
@@ -147,6 +171,22 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
             frame.render_widget(command_bar_content, command_bar_content_area);
         }
         UITab::DataViewer => {}
+        UITab::Outputs => {
+            let mut output_widgets: Vec<Text> = Vec::new();
+            for output in &app_states.command_outputs {
+                output_widgets.push(Text::raw(output.plain_string.clone()));
+            }
+            app.metadata.outputs_view_position = Coord(
+                PosCoord(main_area_layout[0].x, main_area_layout[0].width),
+                PosCoord(main_area_layout[0].y, main_area_layout[0].bottom() - 1),
+            );
+            let widget = List::new(output_widgets).direction(ListDirection::TopToBottom);
+            frame.render_stateful_widget(
+                widget,
+                main_area_layout[0],
+                &mut app_states.outputs_state,
+            );
+        }
     }
 }
 
@@ -201,5 +241,3 @@ pub fn get_system_files() -> BTreeMap<SystemFile, usize> {
 
     files
 }
-
-fn focus_command_bar(widget: &mut Block) {}

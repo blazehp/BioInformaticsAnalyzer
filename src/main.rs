@@ -3,6 +3,7 @@ mod app;
 use std::io;
 
 use app::App;
+use crossterm::terminal::{DisableLineWrap, EnableLineWrap};
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
@@ -14,7 +15,12 @@ fn main() -> color_eyre::Result<()> {
     color_eyre::install()?;
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnableMouseCapture, EnterAlternateScreen)?;
+    execute!(
+        stdout,
+        EnableMouseCapture,
+        EnterAlternateScreen,
+        EnableLineWrap
+    )?;
 
     // Create App
     let mut terminal = ratatui::init();
@@ -25,7 +31,8 @@ fn main() -> color_eyre::Result<()> {
     execute!(
         terminal.backend_mut(),
         DisableMouseCapture,
-        LeaveAlternateScreen
+        LeaveAlternateScreen,
+        DisableLineWrap
     )?;
     terminal.show_cursor()?;
 
