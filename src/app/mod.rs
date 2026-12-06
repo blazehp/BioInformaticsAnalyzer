@@ -1,9 +1,15 @@
 mod interaction;
 mod screen;
 
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{
+    collections::BTreeMap,
+    ops::RangeInclusive,
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
 
 use color_eyre::eyre::{WrapErr, bail};
+use crossterm::event::KeyCode;
 use interaction::*;
 use ratatui::{DefaultTerminal, widgets::ListState};
 use screen::*;
@@ -38,7 +44,21 @@ impl Coord {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Copy)]
+enum AppEvents {
+    Keyboard(crossterm::event::KeyEvent),
+    Mouse(crossterm::event::MouseEvent),
+    /// This event is emitted when a Job has **finished**
+    Job(u16),
+}
+
+#[derive(Debug, Default, Clone)]
+struct JobDetails {
+    title: String,
+    command: String,
+}
+
+#[derive(Debug, Default, Clone)]
 struct AppStates {
     selected_tab: usize,
     system_files_state: ListState,
@@ -50,6 +70,45 @@ struct AppStates {
     command_outputs: Vec<CommandOutput>,
     /// The list state of the Command Outputs
     outputs_state: ListState,
+    /// Running Background tasks spawned by this app
+    jobs: BTreeMap<u16, JobDetails>,
+}
+
+impl AppStates {
+    /// Add a job to the process and returns the Job's ID.
+    ///
+    /// *\*NOTE: This function clears the `command_bar_stdout` after adding the job!*
+    fn add_job(&mut self, job_title: String) -> u16 {
+        let mut job_title = job_title;
+
+        let job_id = match self.jobs.keys().last() {
+            Some(last_index) => last_index + 1,
+            None => 0,
+        };
+
+        let duplicate_jobs_count = self
+            .jobs
+            .values()
+            .filter(|details| details.title.starts_with(&job_title))
+            .count();
+        if duplicate_jobs_count > 0 {
+            job_title.push_str(&format!(" ({})", duplicate_jobs_count));
+        }
+
+        self.jobs.insert(
+            job_id,
+            JobDetails {
+                title: job_title,
+                command: self.command_bar_stdout.clone(),
+            },
+        );
+        self.command_bar_stdout.clear();
+        job_id
+    }
+
+    fn remove_job(&mut self, job_id: u16) {
+        self.jobs.remove(&job_id);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -67,7 +126,6 @@ struct AppMetadata {
 pub struct App {
     current_tab: UITab,
     metadata: AppMetadata,
-    jobs: Vec<String>,
     exit: bool,
 }
 
@@ -80,12 +138,73 @@ impl App {
     /// runs the application's main loop until the user quits
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> color_eyre::Result<()> {
         // Widget States
-        let mut app_states = AppStates::default();
+        let sharable_app_states = Arc::new(Mutex::new(AppStates::default()));
+        let (sender, rec) = mpsc::channel::<AppEvents>();
+
+        // *One thread that reads keyboard/mouse input for the whole app
+        let input_sender = sender.clone();
+        std::thread::spawn(move || {
+            loop {
+                if let Err(e) = handle_events(input_sender.clone()).map_err(|e| e.to_string()) {
+                    break;
+                }
+            }
+        });
+
         while !self.exit {
-            // *The closure (anonymous method) passed to the Terminal::draw() method must render the entire UI.
-            // You should only call the draw method once for each pass through your application’s main loop
-            terminal.draw(|frame| render_ui(self, frame, &mut app_states))?;
-            handle_events(self, &mut app_states).wrap_err("handle events failed")?;
+            if let Ok(ev) = rec.recv_timeout(Duration::from_millis(100)) {
+                if let Ok(mut app_states) = sharable_app_states.lock() {
+                    match ev {
+                        AppEvents::Keyboard(key) => 'event_match: {
+                            if key.code == KeyCode::Enter && app_states.is_command_bar_focused {
+                                // Handle when changing directories from command bar
+                                if app_states.command_bar_stdout.starts_with("cd") {
+                                    let mut args: Vec<String> = app_states
+                                        .command_bar_stdout
+                                        .split_whitespace()
+                                        .map(|v| v.to_string())
+                                        .collect();
+                                    args.drain(0..=0);
+                                    if let Err(e) = std::env::set_current_dir(args.join(""))
+                                        .map_err(|e| e.to_string())
+                                    {
+                                    }
+                                    app_states.command_bar_stdout.clear();
+                                    break 'event_match; // Break out of the match arm
+                                }
+
+                                // *Need to add code to generate job name
+                                let job_id = app_states.add_job("Job".into());
+                                let thread_app_state = sharable_app_states.clone();
+                                let thread_sender = sender.clone();
+                                std::thread::spawn(move || {
+                                    let _ =
+                                        execute_command(job_id, thread_app_state, thread_sender);
+                                });
+                            }
+
+                            handle_key_event(key, self, &mut app_states).wrap_err_with(|| {
+                                format!("handling key event failed:\n{key:#?}")
+                            })?;
+                        }
+                        AppEvents::Mouse(mouse) => {
+                            handle_mouse_event(mouse, self, &mut app_states).wrap_err_with(
+                                || format!("handling mouse event failed:\n{mouse:#?}"),
+                            )?;
+                        }
+                        // *Received when a Job has finished
+                        AppEvents::Job(job_id) => {
+                            if app_states.jobs.contains_key(&job_id) {
+                                app_states.remove_job(job_id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Ok(mut app_states) = sharable_app_states.lock() {
+                terminal.draw(|frame| render_ui(self, frame, &mut app_states))?;
+            }
         }
         Ok(())
     }

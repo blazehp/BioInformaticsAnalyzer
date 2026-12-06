@@ -11,7 +11,7 @@ use ratatui::{
 
 use crate::app::{App, AppStates, Coord, PosCoord};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum UITab {
     System,
     DataViewer,
@@ -106,13 +106,20 @@ pub fn render_ui(app: &mut App, frame: &mut Frame, app_states: &mut AppStates) {
         .split(app_layout[1]);
 
     // Processes/Tasks/Jobs list on the right
-    let jobs_block = List::new(app.jobs.clone())
-        .block(Block::bordered().title("Jobs/Tasks"))
-        .style(Style::new().white())
-        .highlight_style(Style::new().italic())
-        .highlight_symbol(">>")
-        .repeat_highlight_symbol(true)
-        .direction(ListDirection::TopToBottom);
+    let jobs_block = List::new(
+        app_states
+            .jobs
+            .values()
+            .map(|det| &det.title)
+            .cloned()
+            .collect::<Vec<String>>(),
+    )
+    .block(Block::bordered().title("Jobs/Tasks"))
+    .style(Style::new().white())
+    .highlight_style(Style::new().italic())
+    .highlight_symbol(">>")
+    .repeat_highlight_symbol(true)
+    .direction(ListDirection::TopToBottom);
     frame.render_widget(jobs_block, main_area_layout[1]);
 
     // Handle what each view shows

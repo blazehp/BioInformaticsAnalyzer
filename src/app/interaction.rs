@@ -1,29 +1,34 @@
-use std::process::Command;
+use std::{
+    process::Command,
+    sync::{Arc, Mutex, mpsc::Sender},
+};
 
 use color_eyre::eyre::{WrapErr, bail};
 use crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
 };
 
-use crate::app::{App, AppStates};
+use crate::app::{App, AppEvents, AppStates};
 
 /// updates the application's state based on user input
-pub fn handle_events(app: &mut App, app_states: &mut AppStates) -> color_eyre::Result<()> {
+pub fn handle_events(sender: Sender<AppEvents>) -> color_eyre::Result<()> {
     // *This blocks until there is an event
     match event::read()? {
         // it's important to check that the event is a key press event as
         // crossterm also emits key release and repeat events on Windows.
         Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
-            handle_key_event(key_event, app, app_states)
-                .wrap_err_with(|| format!("handling key event failed:\n{key_event:#?}"))
+            if let Err(e) = sender.send(AppEvents::Keyboard(key_event)) {}
         }
-        Event::Mouse(mouse_event) => handle_mouse_event(mouse_event, app, app_states)
-            .wrap_err_with(|| format!("handling mouse event failed:\n{mouse_event:#?}")),
-        _ => Ok(()),
+        Event::Mouse(mouse_event) => if let Err(e) = sender.send(AppEvents::Mouse(mouse_event)) {},
+        _ => {}
     }
+    Ok(())
 }
 
-fn handle_key_event(
+/// Handles a `crossterm::event::KeyEvent` event.
+///
+/// It is important that this function does not freeze the thread
+pub fn handle_key_event(
     key_event: KeyEvent,
     app: &mut App,
     app_states: &mut AppStates,
@@ -33,10 +38,6 @@ fn handle_key_event(
         if key_event.modifiers == KeyModifiers::CONTROL && key_event.code == KeyCode::Char('q') {
             app.exit();
             return Ok(());
-        }
-
-        if key_event.code == KeyCode::Enter {
-            let _ = execute_command(app_states);
         }
 
         if key_event.code == KeyCode::Backspace {
@@ -56,7 +57,10 @@ fn handle_key_event(
     Ok(())
 }
 
-fn handle_mouse_event(
+/// Handles a `crossterm::event::MouseEvent` event.
+///
+/// It is important that this function does not freeze the thread
+pub fn handle_mouse_event(
     mouse_event: MouseEvent,
     app: &mut App,
     app_states: &mut AppStates,
@@ -149,86 +153,56 @@ fn handle_mouse_event(
     Ok(())
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 /// The output of a command ran via the **Command Bar**
 pub struct CommandOutput {
     pub plain_string: String,
 }
 
-fn execute_command(app_states: &mut AppStates) -> Result<(), String> {
-    let input_args: Vec<String> = app_states
-        .command_bar_stdout
+/// Executes a command stored in the given Job. Upon completion, the functions sends a message to the MPSC channel to delete the Job
+pub fn execute_command(
+    job_id: u16,
+    app_states: Arc<Mutex<AppStates>>,
+    sender: Sender<AppEvents>,
+) -> Result<(), String> {
+    let mut job_command = String::new();
+    if let Ok(states) = app_states.lock() {
+        if let Some(details) = states.jobs.get(&job_id) {
+            job_command = details.command.clone();
+        }
+    }
+
+    let mut input_args: Vec<String> = job_command
         .split_whitespace()
         .map(|v| v.to_string())
         .collect();
+
+    let mut command = Command::new(input_args.drain(0..=0).collect::<String>());
+
     if cfg!(target_os = "windows") {
         let mut args = vec![String::from("/C")];
         args.extend(input_args);
 
-        // Handle "relativity"
-        // let mut processed_args: Vec<String> = Vec::new();
-        // for arg in args {
-        //     match arg.as_str() {
-        //         "." => {
-        //             processed_args.push(format!("C:\\{}", app_state.current_path.join("\\")));
-        //         }
-        //         _ => processed_args.push(arg),
-        //     }
-        // }
-
-        // Change Directory if needed
-        // if change_dir.is_some() {
-        //     match std::env::set_current_dir(sanitize_path(change_dir.unwrap()))
-        //         .map_err(|e| e.to_string())
-        //     {
-        //         Ok(_) => {}
-        //         Err(e) => {
-        //             eprintln!(
-        //                 "[execute_terminal_command]: Couldnt change directory ---> {}",
-        //                 e
-        //             );
-        //             return Err(e);
-        //         }
-        //     }
-        // }
-
-        let mut command = Command::new("cmd");
-        // if tauri::is_dev() {
-        //     println!(
-        //         "[execute_terminal_command]: Executing Command `{}`",
-        //         processed_args.join(" ")
-        //     );
-        // }
-        command.args(args);
-
-        // if need_output.is_none() || need_output.is_some_and(|o| !o) {
-        //     match command.spawn().map_err(|e| e.to_string()) {
-        //         Ok(_) => return Ok(()),
-        //         Err(e) => {
-        //             eprintln!("[execute_command]: {}", e);
-        //             return Err(e);
-        //         }
-        //     }
-        // }
-
-        match command.output().map_err(|e| e.to_string()) {
-            Ok(res) => {
-                if let Ok(output) = String::from_utf8(res.stdout) {
-                    app_states.command_outputs.push(CommandOutput {
-                        plain_string: output,
-                    });
-                }
-            }
-            Err(e) => {
-                eprintln!("[execute_command]: {}", e);
-                return Err(e);
-            }
-        }
-
-        app_states.command_bar_stdout.clear();
-
-        return Ok(());
+        let mut windows_command = Command::new("cmd");
+        windows_command.args(args);
+        command = windows_command;
+    } else {
+        command.args(input_args);
     }
 
+    // *Wait for the command to finish without holding the lock
+    let output_text = match command.output() {
+        Ok(res) => String::from_utf8_lossy(&res.stdout).to_string(),
+        Err(e) => String::new(),
+    };
+
+    // Lock to save the output
+    if let Ok(mut states) = app_states.lock() {
+        states.command_outputs.push(CommandOutput {
+            plain_string: output_text,
+        });
+    }
+
+    if let Err(e) = sender.send(AppEvents::Job(job_id)) {}
     Err(String::from("No Command could be ran"))
 }
